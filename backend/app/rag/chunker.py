@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from app.core.config import get_settings
-from app.ocr.processor import DocumentParseResult
+from app.services.ocr_pipeline import DocumentParseResult
 
 SECTION_HEADER_RE = re.compile(
     r"^(?:\d+(?:\.\d+)*\.?\s+[A-Z][^\n]{3,80}|[A-Z][A-Z\s&/-]{4,60})$",

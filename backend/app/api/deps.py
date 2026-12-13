@@ -1,18 +1,18 @@
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import defaultdict, deque
 from typing import Any
-
-from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.logging import correlation_id_ctx
 from app.core.security import UserRole, decode_token
 from app.models.user import AuditLog, User
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -41,6 +41,14 @@ class InMemoryRateLimiter:
 rate_limiter = InMemoryRateLimiter()
 
 
+def _is_local_or_private(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+        return addr.is_loopback or addr.is_private
+    except ValueError:
+        return ip_str in {"127.0.0.1", "::1", "testclient"}
+
+
 def enforce_rate_limit(request: Request) -> None:
     settings = get_settings()
     if settings.app_env == "test":
@@ -48,11 +56,13 @@ def enforce_rate_limit(request: Request) -> None:
     client_ip = request.client.host if request.client else "unknown"
     if (
         settings.app_env == "development"
-        and client_ip in {"127.0.0.1", "::1"}
+        and _is_local_or_private(client_ip)
         and request.headers.get("X-Benchmark-Mode") == "mode_a"
     ):
         return
-    if not rate_limiter.check(client_ip, settings.rate_limit_requests_per_minute):
+    auth_hdr = request.headers.get("Authorization", "")
+    bucket_key = f"tok:{auth_hdr[-24:]}" if auth_hdr.startswith("Bearer ") and len(auth_hdr) > 30 else f"ip:{client_ip}"
+    if not rate_limiter.check(bucket_key, settings.rate_limit_requests_per_minute):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Please try again shortly.",

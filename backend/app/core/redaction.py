@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# Patterns for Indian PII and sensitive identifiers
 AADHAAR_RE = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
 PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
 PHONE_RE = re.compile(r"(?:\+91[\s-]?)?\b[6-9]\d{9}\b")
@@ -29,7 +28,7 @@ class RedactionResult:
 
 
 def redact_pii(text: str) -> RedactionResult:
-    """Redact unnecessary personal identifiers before external LLM inference."""
+    """Redact personal identifiers before external LLM inference."""
     if not text:
         return RedactionResult(redacted_text="", redaction_count=0, redacted_types=[])
 
@@ -55,7 +54,7 @@ def redact_pii(text: str) -> RedactionResult:
 
 
 def detect_prompt_injection(text: str) -> tuple[bool, list[str]]:
-    """Detect common indirect prompt injection attempts in uploaded documents or queries."""
+    """Detect indirect prompt injection attempts in uploaded documents or queries."""
     if not text:
         return False, []
     matched: list[str] = []
@@ -66,7 +65,7 @@ def detect_prompt_injection(text: str) -> tuple[bool, list[str]]:
 
 
 def sanitize_untrusted_document_text(text: str) -> str:
-    """Wrap untrusted document excerpts and neutralize instruction-like tags."""
+    """Neutralize instruction-like control tags in untrusted document excerpts."""
     cleaned = text.replace("<system>", "[tag:system]").replace("</system>", "[/tag:system]")
     cleaned = cleaned.replace("<|im_start|>", "[tag:im_start]").replace("<|im_end|>", "[tag:im_end]")
     return cleaned

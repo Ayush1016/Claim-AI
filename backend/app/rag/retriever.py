@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.metrics import CACHE_OPERATIONS_TOTAL, RETRIEVAL_DURATION_SECONDS
+from app.core.redaction import detect_prompt_injection, sanitize_untrusted_document_text
 from app.models.document import DocumentChunk, DocumentEmbedding
-from app.observability.metrics import CACHE_OPERATIONS_TOTAL, RETRIEVAL_DURATION_SECONDS
 from app.rag.embeddings import get_embedding_service
-from app.security.redaction import detect_prompt_injection, sanitize_untrusted_document_text
 
 logger = get_logger("claimai.retriever")
 

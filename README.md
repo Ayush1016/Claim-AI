@@ -1,69 +1,42 @@
 # ClaimAI — AI-Powered Health Insurance Claim Intelligence & Reimbursement Platform
 
-> **Advisory Disclaimer**: ClaimAI provides evidence-backed insurance claim advisory assessments, deterministic INR reimbursement calculations, and document intelligence. It is **not** an insurer, Third-Party Administrator (TPA), medical professional, or final claim approval authority.
+> **Advisory Disclaimer**: ClaimAI provides evidence-backed health insurance claim assessments, deterministic INR reimbursement calculations, and document intelligence. It is **not** an insurer, Third-Party Administrator (TPA), medical professional, or final claim approval authority.
 
----
+## 1. Architecture & Stack
 
-## 1. Quick Start (Windows 10/11 + PowerShell)
+- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts (served directly by FastAPI in Docker or via Vite in local dev).
+- **Backend**: FastAPI, SQLAlchemy 2.x, Alembic, Pydantic v2, `structlog`, Prometheus metrics (`/api/v1/metrics`), in-process background worker pool + periodic deadline notifier.
+- **Database & Vector Search**: PostgreSQL 16 + `pgvector` (`vector(384)`).
+- **AI, RAG & Document Intelligence**:
+  - OpenRouter free-tier LLM integration with automatic model cooldown/fallback, circuit breaker, daily budget guard, and pre-LLM PII redaction (Aadhaar, PAN, phone, email, DOB).
+  - Lightweight 384-d ONNX Runtime embeddings (`all-MiniLM-L6-v2` via `onnxruntime` + `tokenizers`) with Dense, Hybrid (RRF), and Hybrid + Rerank retrieval.
+  - PyMuPDF, `pdfplumber`, OpenCV (`headless`), local ONNX RapidOCR, and Tesseract fallback.
+  - Stateful 7-node LangGraph claim workflow + pure-Python `Decimal` reimbursement engine + deterministic & `IsolationForest` billing anomaly detection.
 
-### Prerequisites
-- **Python 3.11+** (verified on Python 3.13.15)
-- **Node.js 20+** and **npm** (verified on Node v26.7.0)
-- **OpenRouter API Key** (free tier supported via `OPENROUTER_API_KEY` in `.env`)
-- **Database**:
-  - Production-equivalent local setup: **PostgreSQL 16+ with `pgvector`**
-  - Immediate zero-install local fallback: **SQLite** (`DATABASE_URL=sqlite:///d:/Claim/data/claimai_local.db`)
-- **Optional Local Services**:
-  - **Redis** (WSL2 Redis or Memurai for Windows) for Celery background workers & Beat scheduler
-  - **Tesseract OCR** for scanned image/PDF OCR
+## 2. Quick Start (Docker Compose — Recommended)
 
-### Run Locally
-1. **Check environment & setup**:
+1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY` and `JWT_SECRET`.
+2. Build and start the two-container stack (`postgres` + `backend`):
    ```powershell
-   .\scripts\setup.ps1 -InstallDev
+   docker compose up -d --build
    ```
-2. **Configure `.env`**:
-   Edit `.env` and set `OPENROUTER_API_KEY` and `JWT_SECRET`.
-3. **Start Backend (`127.0.0.1:8001`) and Frontend (`http://localhost:5173`)**:
-   ```powershell
-   .\scripts\start_backend.ps1
-   # In a second terminal:
-   .\scripts\start_frontend.ps1
-   ```
-   *(Note: Port `8001` is used by default because port `8000` is reserved by WinNAT/Hyper-V on many Windows 10/11 systems; `frontend/vite.config.ts` proxies `/api` directly to `http://127.0.0.1:8001`.)*
+3. Open:
+   - **Web App**: http://localhost:5173
+   - **OpenAPI Docs**: http://localhost:8001/docs
+   - **Readiness Probe**: http://localhost:8001/api/v1/health/ready
 
-4. **Optional — Start Celery Worker & Scheduler (when Redis is running)**:
-   ```powershell
-   .\scripts\start_worker.ps1
-   .\scripts\start_scheduler.ps1
-   ```
+## 3. Local Development & Testing
 
----
+```powershell
+# Install Python (.venv) and frontend dependencies
+.\scripts\setup.ps1 -InstallDev
 
-## 2. Core Capabilities
+# Seed staff accounts (admin@claimai.in / reviewer@claimai.in)
+.\.venv\Scripts\python.exe .\scripts\seed_staff_accounts.py
 
-1. **Insurance Policy Intelligence**: Uploads PDF schedules/wordings, extracts Indian health insurance terms (Sum Insured, Co-payment, Deductible, Room Rent caps, Pre/Post hospitalization windows, OPD, Daycare, Exclusions, Waiting Periods) with page provenance and explicit `unknown` flags for missing terms.
-2. **Advanced Document Intelligence**: Validates magic bytes & size limits, SHA-256 deduplication, PyMuPDF + `pdfplumber` + OpenCV + Tesseract OCR pipeline, structured field extraction, and human-verified field editing with audit trails.
-3. **3-Mode Hybrid RAG**: Supports `dense`, `hybrid` (Reciprocal Rank Fusion), and `hybrid_rerank` strictly isolated per `user_id`, with prompt-injection defenses.
-4. **Stateful LangGraph Claim Workflow**: Orchestrates validation, anomaly detection, policy retrieval, deterministic calculation, readiness scoring, LLM synthesis, and citation verification.
-5. **Deterministic INR Reimbursement Engine**: Pure Python `Decimal` rules engine (never delegates arithmetic to an LLM).
-6. **Explainable Readiness Score (0–100) & Rejection Risk Indicators**.
-7. **Hybrid Billing Anomaly Detection**: Deterministic rules + `IsolationForest` outlier & fuzzy invoice matching.
-8. **AI Appeal Assistant, Policy Comparison & Streaming Conversational Assistant**.
+# Run unit, integration, and security test suites
+.\scripts\run_tests.ps1
 
----
-
-## 3. Useful Scripts
-
-| Script | Purpose |
-|---|---|
-| `.\scripts\check_environment.ps1` | Inspect installed runtimes, services, `.env`, and ports |
-| `.\scripts\setup.ps1` | Create `.venv`, install Python & npm dependencies |
-| `.\scripts\migrate.ps1` | Run Alembic database migrations (`alembic upgrade head`) |
-| `.\scripts\seed_demo_data.ps1` | Provision dedicated `reviewer@claimai.in` and `admin@claimai.in` staff accounts |
-| `.\scripts\run_tests.ps1` | Execute unit, integration, and security test suites with coverage |
-| `.\scripts\start_backend.ps1` | Start FastAPI backend on `http://127.0.0.1:8001` |
-| `.\scripts\start_frontend.ps1` | Start Vite React frontend on `http://localhost:5173` |
-| `.\scripts\start_worker.ps1` | Start Windows-compatible Celery worker (`--pool=solo`) |
-| `.\scripts\start_scheduler.ps1` | Start Celery Beat deadline scheduler |
-| `.\scripts\health_check.ps1` | Probe `/api/v1/health/live` and `/api/v1/health/ready` |
+# Run full-site Playwright browser E2E suite against running stack
+.\.venv\Scripts\python.exe .\tests\e2e\test_playwright_full_site.py http://localhost:5173
+```

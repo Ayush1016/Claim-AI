@@ -11,10 +11,9 @@ pythonpath = ["."]
 asyncio_mode = "auto"
 markers = [
     "unit: Fast unit tests without external services",
-    "integration: Integration tests requiring DB/Redis or test fixtures",
+    "integration: Integration tests against REST endpoints and DB",
     "security: Security, RBAC, and prompt injection tests",
     "e2e: End-to-end Playwright browser tests",
-    "real_llm: Tests calling live OpenRouter API (budget-gated)",
 ]
 
 [tool.ruff]
@@ -27,7 +26,7 @@ select = ["E", "F", "I", "W", "B", "UP"]
 ignore = ["E501", "B008"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.13"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true

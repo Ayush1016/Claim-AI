@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import MutableMapping
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
 correlation_id_ctx: ContextVar[str] = ContextVar("correlation_id", default="-")
+mock_llm_ctx: ContextVar[bool] = ContextVar("mock_llm_ctx", default=False)
 
 SENSITIVE_KEYS = {
     "password",
@@ -26,7 +28,9 @@ SENSITIVE_KEYS = {
 }
 
 
-def redact_sensitive_fields(_: Any, __: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+def redact_sensitive_fields(
+    _: Any, __: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
     """Redact sensitive keys from structured logs."""
     for key in list(event_dict.keys()):
         if key.lower() in SENSITIVE_KEYS or any(
@@ -36,7 +40,9 @@ def redact_sensitive_fields(_: Any, __: str, event_dict: dict[str, Any]) -> dict
     return event_dict
 
 
-def add_correlation_id(_: Any, __: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+def add_correlation_id(
+    _: Any, __: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
     event_dict["correlation_id"] = correlation_id_ctx.get("-")
     return event_dict
 
@@ -69,4 +75,4 @@ def configure_logging(log_level: str = "INFO") -> None:
 
 
 def get_logger(name: str = "claimai") -> structlog.stdlib.BoundLogger:
-    return structlog.get_logger(name)
+    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name))

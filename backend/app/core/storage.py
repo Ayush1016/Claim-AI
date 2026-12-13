@@ -1,9 +1,33 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from pathlib import Path
 
 from app.core.config import get_settings
-from app.storage.base import StorageBackend
+
+
+class StorageBackend(ABC):
+    """Abstract document storage backend."""
+
+    @abstractmethod
+    def save(self, key: str, data: bytes) -> str:
+        """Persist bytes under storage key and return resolved key."""
+
+    @abstractmethod
+    def read(self, key: str) -> bytes:
+        """Read bytes for storage key."""
+
+    @abstractmethod
+    def delete(self, key: str) -> bool:
+        """Delete object at storage key."""
+
+    @abstractmethod
+    def exists(self, key: str) -> bool:
+        """Check whether storage key exists."""
+
+    @abstractmethod
+    def local_path(self, key: str) -> Path | None:
+        """Return local filesystem path if supported, else None."""
 
 
 class LocalStorageBackend(StorageBackend):
@@ -51,4 +75,4 @@ def get_storage() -> StorageBackend:
     settings = get_settings()
     if settings.storage_provider == "local":
         return LocalStorageBackend()
-    raise NotImplementedError("S3 storage provider is reserved for future AWS ECS deployment")
+    raise NotImplementedError("Only local storage provider is active")

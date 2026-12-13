@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
-
 from app.api.deps import get_current_user, record_audit_log, require_roles
+from app.api.schemas import RoleUpdateRequest, UserOut, UserProfileOut, UserProfileUpdate
 from app.core.database import get_db
 from app.core.security import UserRole
 from app.models.user import User, UserProfile
-from app.schemas.auth import RoleUpdateRequest, UserOut, UserProfileOut, UserProfileUpdate
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/users", tags=["Users"])
 

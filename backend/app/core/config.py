@@ -37,11 +37,6 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 20
 
-    # Redis & Celery
-    redis_url: str = "redis://localhost:6379/0"
-    celery_broker_url: str = "redis://localhost:6379/1"
-    celery_result_backend: str = "redis://localhost:6379/2"
-
     # Security & Auth
     jwt_secret: str = Field(default="dev-only-insecure-secret-change-in-production-32chars")
     jwt_algorithm: str = "HS256"
@@ -58,12 +53,12 @@ class Settings(BaseSettings):
     # LLM Provider
     llm_provider: Literal["openrouter", "mock"] = "openrouter"
     openrouter_api_key: str = ""
-    openrouter_model: str = "particle-ai/particle-1:free"
+    openrouter_model: str = "nvidia/nemotron-3.5-lightning:free"
     openrouter_fallback_models: str = (
-        "recursive/flint-v1.1:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free"
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,google/gemma-4-31b-it:free,openrouter/free"
     )
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    llm_timeout_seconds: int = 15
+    llm_timeout_seconds: int = 30
     llm_max_retries: int = 3
     llm_max_concurrent_requests: int = 2
     llm_daily_request_budget: int = 200
@@ -89,8 +84,6 @@ class Settings(BaseSettings):
 
     # Observability
     log_level: str = "INFO"
-    enable_otel: bool = False
-    otel_exporter_otlp_endpoint: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -4,18 +4,17 @@ import asyncio
 from decimal import Decimal
 
 import pytest
-from pydantic import BaseModel
-
-from app.anomaly_detection.detector import InvoiceRecord, run_ml_anomaly_checks
+from app.claim_engine.analysis import InvoiceRecord, run_ml_anomaly_checks
+from app.claim_engine.workflow import check_deadlines_and_notify, enqueue_claim_assessment
 from app.core.config import get_settings
-from app.llm.provider import (
+from app.services.llm import (
     CircuitBreaker,
     DailyBudgetTracker,
     MockLLMProvider,
     OpenRouterLLMProvider,
     generate_structured_output,
 )
-from app.workers.celery_app import celery_app
+from pydantic import BaseModel
 
 
 class SampleOut(BaseModel):
@@ -80,7 +79,7 @@ def test_openrouter_missing_key_and_budget_failures(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.unit
-def test_ml_anomaly_checks_and_celery_config() -> None:
+def test_ml_anomaly_checks_and_background_workers() -> None:
     recs = [
         InvoiceRecord(document_id="d1", file_hash="h1", invoice_number="INV-2026-1001", total_amount_inr=Decimal("950000")),
         InvoiceRecord(document_id="d2", file_hash="h2", invoice_number="INV-2026-1002", total_amount_inr=Decimal("12000")),
@@ -90,15 +89,16 @@ def test_ml_anomaly_checks_and_celery_config() -> None:
     types = {f.anomaly_type for f in findings}
     assert "fuzzy_duplicate_invoice" in types
     assert "statistical_amount_outlier" in types
-    assert celery_app.main == "claimai"
+    assert callable(enqueue_claim_assessment)
+    assert callable(check_deadlines_and_notify)
 
 
 @pytest.mark.unit
 def test_pgvector_dialect_registration_and_llm_singleton(monkeypatch: pytest.MonkeyPatch) -> None:
-    import httpx
-    from sqlalchemy.dialects.postgresql.base import ischema_names
     import app.models.base  # noqa: F401
-    from app.llm.provider import get_llm_provider, reset_llm_provider
+    import httpx
+    from app.services.llm import get_llm_provider, reset_llm_provider
+    from sqlalchemy.dialects.postgresql.base import ischema_names
 
     # BUG-01 regression: PostgreSQL dialect must recognize 'vector' column type
     assert "vector" in ischema_names
@@ -131,4 +131,61 @@ def test_pgvector_dialect_registration_and_llm_singleton(monkeypatch: pytest.Mon
     resp = asyncio.run(p1.chat([{"role": "user", "content": "Hello"}]))
     assert resp.used_fallback is True
     assert called_models.count(settings.openrouter_model) == 1
+    reset_llm_provider()
+
+
+@pytest.mark.unit
+def test_openrouter_reasoning_empty_content_fallback_and_multipart(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from app.services.llm import get_llm_provider, reset_llm_provider
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "enable_mock_llm", False)
+    monkeypatch.setattr(settings, "llm_provider", "openrouter")
+    monkeypatch.setattr(settings, "openrouter_api_key", "sk-test-reasoning")
+    monkeypatch.setattr(settings, "openrouter_model", "nvidia/nemotron-3.5-lightning:free")
+    monkeypatch.setattr(
+        settings,
+        "openrouter_fallback_models",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    )
+    reset_llm_provider()
+    prov = get_llm_provider()
+
+    seen_payloads: list[dict] = []
+
+    async def _fake_post(self_client, url: str, headers=None, json=None):
+        seen_payloads.append(json)
+        req = httpx.Request("POST", url)
+        if json["model"] == "nvidia/nemotron-3.5-lightning:free":
+            # Simulate HTTP 200 OK with finish_reason="length" and empty content
+            return httpx.Response(
+                200,
+                request=req,
+                json={
+                    "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": "", "reasoning": "thinking..."}}],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 2048, "completion_tokens_details": {"reasoning_tokens": 2048}},
+                },
+            )
+        return httpx.Response(
+            200,
+            request=req,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": [{"type": "text", "text": "Sum Insured is INR 500,000 [Page 1]."}]},
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 12, "total_tokens": 62},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    resp = asyncio.run(prov.chat([{"role": "user", "content": "What is my sum insured?"}]))
+    assert resp.used_fallback is True
+    assert resp.model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    assert resp.content == "Sum Insured is INR 500,000 [Page 1]."
+    assert seen_payloads[0]["max_tokens"] >= 2048
+    assert seen_payloads[0]["reasoning"] == {"enabled": False}
     reset_llm_provider()

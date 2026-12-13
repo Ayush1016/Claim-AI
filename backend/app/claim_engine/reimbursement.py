@@ -18,7 +18,7 @@ class PolicyRulesInput:
     effective_to: date | None = None
     copayment_percent: Decimal | None = None
     deductible_inr: Decimal = Decimal("0.00")
-    room_rent_limit_type: str | None = None  # percent_of_sum_insured | fixed_per_day | None
+    room_rent_limit_type: str | None = None
     room_rent_limit_value: Decimal | None = None
     pre_hosp_days: int | None = None
     post_hosp_days: int | None = None
@@ -72,7 +72,7 @@ def calculate_reimbursement(
     policy: PolicyRulesInput,
     claim: ClaimFinancialInput,
 ) -> ReimbursementResult:
-    """Deterministic Python Decimal reimbursement engine. Never uses an LLM for arithmetic."""
+    """Deterministic Python Decimal reimbursement engine."""
     total_claimed = _q(max(Decimal("0.00"), claim.total_claimed_inr))
     steps: list[CalculationStep] = []
     missing: list[str] = []
@@ -90,13 +90,11 @@ def calculate_reimbursement(
     )
     step_num += 1
 
-    # Check critical missing terms
     if policy.sum_insured_inr is None and policy.remaining_sum_insured_inr is None:
         missing.append("Sum insured / remaining coverage limit is not available in policy terms.")
     if policy.copayment_percent is None:
         missing.append("Co-payment percentage is unknown.")
 
-    # Check policy validity on treatment date
     check_date = claim.treatment_date or claim.admission_date
     if check_date and policy.effective_from and policy.effective_to:
         if not (policy.effective_from <= check_date <= policy.effective_to):
@@ -149,7 +147,6 @@ def calculate_reimbursement(
             requires_human_review=True,
         )
 
-    # Category-specific coverage checks
     if claim.category == "opd" and policy.opd_covered is False:
         return ReimbursementResult(
             total_claimed_inr=total_claimed,
@@ -192,7 +189,6 @@ def calculate_reimbursement(
             requires_human_review=False,
         )
 
-    # If critical policy terms are missing, return indeterminate rather than inventing an exact figure
     if missing:
         return ReimbursementResult(
             total_claimed_inr=total_claimed,
@@ -208,7 +204,6 @@ def calculate_reimbursement(
             requires_human_review=True,
         )
 
-    # 1. Non-medical expenses exclusion
     non_med = _q(min(total_claimed, max(Decimal("0.00"), claim.non_medical_expenses_inr)))
     eligible = _q(total_claimed - non_med)
     excluded = non_med
@@ -223,7 +218,6 @@ def calculate_reimbursement(
         )
         step_num += 1
 
-    # 2. Room rent capping & proportionate deduction
     deductions = Decimal("0.00")
     if (
         claim.room_rent_billed_per_day_inr
@@ -259,7 +253,6 @@ def calculate_reimbursement(
             )
             step_num += 1
 
-    # 3. Disease / OPD sublimit
     if claim.category == "opd" and policy.opd_limit_inr is not None and eligible > policy.opd_limit_inr:
         sub_cut = _q(eligible - policy.opd_limit_inr)
         eligible = _q(policy.opd_limit_inr)
@@ -288,7 +281,6 @@ def calculate_reimbursement(
         )
         step_num += 1
 
-    # 4. Deductible & Co-payment (configurable order)
     copay_pct = policy.copayment_percent or Decimal("0.00")
     deductible = _q(max(Decimal("0.00"), policy.deductible_inr))
     copay_amount = Decimal("0.00")
@@ -347,7 +339,6 @@ def calculate_reimbursement(
             )
             step_num += 1
 
-    # 5. Sum insured / remaining sum insured cap
     cap = policy.remaining_sum_insured_inr if policy.remaining_sum_insured_inr is not None else policy.sum_insured_inr
     if cap is not None and eligible > cap:
         si_cut = _q(eligible - cap)

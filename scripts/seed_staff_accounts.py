@@ -8,10 +8,10 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 
-from app.core.database import Base, get_engine, get_session_factory
-from app.core.security import UserRole, hash_password
-import app.models  # noqa: F401
-from app.models.user import User, UserProfile
+import app.models  # noqa: F401, E402
+from app.core.database import Base, get_engine, get_session_factory  # noqa: E402
+from app.core.security import UserRole, hash_password  # noqa: E402
+from app.models.user import User, UserProfile  # noqa: E402
 
 
 def seed_staff() -> None:

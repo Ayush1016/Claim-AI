@@ -8,7 +8,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, TypeVar
 
@@ -16,9 +16,9 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import get_settings
-from app.core.logging import get_logger
-from app.observability.metrics import LLM_REQUESTS_TOTAL, LLM_TOKENS_TOTAL
-from app.security.redaction import redact_pii
+from app.core.logging import get_logger, mock_llm_ctx
+from app.core.metrics import LLM_REQUESTS_TOTAL, LLM_TOKENS_TOTAL
+from app.core.redaction import redact_pii
 
 logger = get_logger("claimai.llm")
 
@@ -46,7 +46,7 @@ class ModelCapabilities:
 
 
 class CircuitBreaker:
-    """Simple thread/async-safe circuit breaker for external LLM calls."""
+    """Thread/async-safe circuit breaker for external LLM calls."""
 
     def __init__(self, failure_threshold: int = 5, reset_timeout_seconds: int = 60) -> None:
         self.failure_threshold = failure_threshold
@@ -58,7 +58,6 @@ class CircuitBreaker:
         if self.opened_at is None:
             return True
         if (time.monotonic() - self.opened_at) >= self.reset_timeout_seconds:
-            # Half-open: allow one probe
             return True
         return False
 
@@ -109,7 +108,7 @@ class BaseLLMProvider(ABC):
         """Send a chat completion request."""
 
     @abstractmethod
-    async def stream_chat(
+    def stream_chat(
         self,
         messages: list[dict[str, Any]],
         *,
@@ -121,7 +120,7 @@ class BaseLLMProvider(ABC):
 
 
 class MockLLMProvider(BaseLLMProvider):
-    """Deterministic mock provider for automated tests and Infrastructure Benchmark Mode A."""
+    """Deterministic mock provider for automated tests."""
 
     async def chat(
         self,
@@ -137,7 +136,6 @@ class MockLLMProvider(BaseLLMProvider):
                 last_user = str(m.get("content", ""))
                 break
 
-        # If prompt asks for JSON, return valid minimal JSON
         if "json" in last_user.lower() or "schema" in last_user.lower():
             content = json.dumps(
                 {
@@ -178,7 +176,7 @@ class MockLLMProvider(BaseLLMProvider):
 
 
 class OpenRouterLLMProvider(BaseLLMProvider):
-    """Production-oriented OpenRouter client with retries, fallbacks, concurrency & budget limits."""
+    """OpenRouter client with retries, fallbacks, concurrency & budget limits."""
 
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -251,7 +249,30 @@ class OpenRouterLLMProvider(BaseLLMProvider):
         if model is None and "openrouter/free" not in models_to_try:
             models_to_try.append("openrouter/free")
 
-        async def _post_completion(candidate: str) -> httpx.Response:
+        effective_max_tokens = min(max(max_tokens, 2048), 4096)
+
+        def _extract_choice_text(msg_obj: dict[str, Any]) -> str:
+            raw_content = msg_obj.get("content")
+            if isinstance(raw_content, str):
+                return raw_content.strip()
+            if isinstance(raw_content, list):
+                parts = [
+                    str(part.get("text", ""))
+                    for part in raw_content
+                    if isinstance(part, dict) and part.get("type") in (None, "text", "output_text")
+                ]
+                return "".join(parts).strip()
+            return ""
+
+        async def _post_completion(candidate: str, include_reasoning_ctrl: bool = True) -> httpx.Response:
+            payload: dict[str, Any] = {
+                "model": candidate,
+                "messages": prepared_messages,
+                "temperature": temperature,
+                "max_tokens": effective_max_tokens,
+            }
+            if include_reasoning_ctrl:
+                payload["reasoning"] = {"enabled": False}
             async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
                 return await client.post(
                     f"{self.settings.openrouter_base_url}/chat/completions",
@@ -260,12 +281,7 @@ class OpenRouterLLMProvider(BaseLLMProvider):
                         "HTTP-Referer": "http://localhost:5173",
                         "X-Title": "ClaimAI",
                     },
-                    json={
-                        "model": candidate,
-                        "messages": prepared_messages,
-                        "temperature": temperature,
-                        "max_tokens": min(max_tokens, 600),
-                    },
+                    json=payload,
                 )
 
         last_error: Exception | None = None
@@ -278,9 +294,15 @@ class OpenRouterLLMProvider(BaseLLMProvider):
                     start = time.perf_counter()
                     try:
                         resp = await asyncio.wait_for(
-                            _post_completion(candidate_model),
+                            _post_completion(candidate_model, include_reasoning_ctrl=True),
                             timeout=float(self.settings.llm_timeout_seconds) + 2.0,
                         )
+                        if resp.status_code == 400:
+                            # Some non-reasoning models reject the `reasoning` field with HTTP 400; retry once without it.
+                            resp = await asyncio.wait_for(
+                                _post_completion(candidate_model, include_reasoning_ctrl=False),
+                                timeout=float(self.settings.llm_timeout_seconds) + 2.0,
+                            )
                         if resp.status_code == 429:
                             self._model_cooldown_until[candidate_model] = time.monotonic() + 60.0
                             LLM_REQUESTS_TOTAL.labels("openrouter", candidate_model, "rate_limited").inc()
@@ -306,23 +328,50 @@ class OpenRouterLLMProvider(BaseLLMProvider):
                             )
                         resp.raise_for_status()
                         data = resp.json()
-                        msg_obj = (data.get("choices") or [{}])[0].get("message") or {}
-                        choice = str(msg_obj.get("content") or "").strip()
-                        if not choice:
-                            self._model_cooldown_until[candidate_model] = time.monotonic() + 120.0
-                            last_error = RuntimeError(f"Empty content from {candidate_model}")
-                            break
+                        choice_obj = (data.get("choices") or [{}])[0]
+                        finish_reason = choice_obj.get("finish_reason")
+                        msg_obj = choice_obj.get("message") or {}
+                        choice = _extract_choice_text(msg_obj)
                         usage = data.get("usage", {})
-                        latency_ms = int((time.perf_counter() - start) * 1000)
-
                         p_tok = int(usage.get("prompt_tokens", 0))
                         c_tok = int(usage.get("completion_tokens", 0))
                         t_tok = int(usage.get("total_tokens", p_tok + c_tok))
+                        r_tok = int(((usage.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                        reasoning_len = len(str(msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""))
+
+                        if not choice:
+                            self._model_cooldown_until[candidate_model] = time.monotonic() + 120.0
+                            LLM_REQUESTS_TOTAL.labels("openrouter", candidate_model, "empty_content").inc()
+                            logger.warning(
+                                "openrouter_empty_content",
+                                model=candidate_model,
+                                finish_reason=finish_reason,
+                                prompt_tokens=p_tok,
+                                completion_tokens=c_tok,
+                                reasoning_tokens=r_tok,
+                                reasoning_len=reasoning_len,
+                            )
+                            last_error = RuntimeError(
+                                f"Empty content from {candidate_model} (finish_reason={finish_reason}, reasoning_tokens={r_tok})"
+                            )
+                            break
+                        latency_ms = int((time.perf_counter() - start) * 1000)
 
                         self.circuit_breaker.record_success()
                         LLM_REQUESTS_TOTAL.labels("openrouter", candidate_model, "success").inc()
                         LLM_TOKENS_TOTAL.labels("openrouter", candidate_model, "prompt").inc(p_tok)
                         LLM_TOKENS_TOTAL.labels("openrouter", candidate_model, "completion").inc(c_tok)
+                        logger.info(
+                            "openrouter_response_ok",
+                            model=candidate_model,
+                            used_fallback=(idx > 0),
+                            finish_reason=finish_reason,
+                            latency_ms=latency_ms,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            reasoning_tokens=r_tok,
+                            content_len=len(choice),
+                        )
 
                         return LLMResponse(
                             content=choice,
@@ -340,7 +389,7 @@ class OpenRouterLLMProvider(BaseLLMProvider):
                         if "OpenRouter authentication error" in str(exc):
                             self.circuit_breaker.record_failure()
                             raise
-                        if isinstance(exc, (httpx.TimeoutException, TimeoutError, asyncio.TimeoutError)):
+                        if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
                             self._model_cooldown_until[candidate_model] = time.monotonic() + 120.0
                             logger.warning("openrouter_timeout_switching_fallback", model=candidate_model)
                             break
@@ -367,7 +416,6 @@ class OpenRouterLLMProvider(BaseLLMProvider):
         temperature: float = 0.1,
         max_tokens: int = 1200,
     ) -> AsyncIterator[str]:
-        # Fallback to non-streaming chunking if streaming fails or isn't supported
         resp = await self.chat(messages, model=model, temperature=temperature, max_tokens=max_tokens)
         for token in resp.content.split(" "):
             yield token + " "
@@ -388,7 +436,7 @@ def reset_llm_provider() -> None:
 def get_llm_provider() -> BaseLLMProvider:
     global _openrouter_singleton, _mock_singleton
     settings = get_settings()
-    if settings.enable_mock_llm or settings.llm_provider == "mock":
+    if settings.enable_mock_llm or settings.llm_provider == "mock" or mock_llm_ctx.get():
         if _mock_singleton is None:
             _mock_singleton = MockLLMProvider()
         return _mock_singleton

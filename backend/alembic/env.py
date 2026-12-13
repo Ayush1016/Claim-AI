@@ -1,5 +1,5 @@
 from __future__ import annotations
-from pgvector.sqlalchemy import Vector
+
 from logging.config import fileConfig
 
 from alembic import context

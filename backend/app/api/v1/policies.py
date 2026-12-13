@@ -3,10 +3,6 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
 from app.api.deps import assert_owner_or_privileged, get_current_user, record_audit_log
 from app.core.database import get_db
 from app.models.document import DocumentChunk
@@ -14,6 +10,9 @@ from app.models.policy import InsurancePolicy, PolicyClause, PolicyVersion
 from app.models.user import User
 from app.rag.policy_parser import parse_policy_document
 from app.services.document_service import ingest_and_process_document
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/policies", tags=["Policies"])
 

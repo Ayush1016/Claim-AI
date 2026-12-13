@@ -5,8 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.extraction.extractor import classify_document, extract_bill_line_items, extract_structured_fields
-from app.ingestion.validator import validate_upload_bytes
+from app.core.storage import get_storage
 from app.models.document import (
     Document,
     DocumentChunk,
@@ -14,11 +13,17 @@ from app.models.document import (
     DocumentPage,
     ExtractedField,
 )
-from app.ocr.processor import DocumentParseResult, parse_document_bytes
 from app.rag.chunker import chunk_document_pages
 from app.rag.embeddings import get_embedding_service
 from app.rag.retriever import retrieval_cache
-from app.storage.local import get_storage
+from app.services.ocr_pipeline import (
+    DocumentParseResult,
+    classify_document,
+    extract_bill_line_items,
+    extract_structured_fields,
+    parse_document_bytes,
+    validate_upload_bytes,
+)
 
 
 def ingest_and_process_document(

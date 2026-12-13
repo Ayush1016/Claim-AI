@@ -4,23 +4,29 @@ import asyncio
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
-from app.anomaly_detection.detector import (
+from app.claim_engine.analysis import (
     InvoiceRecord,
+    compute_claim_readiness,
+    evaluate_rejection_risks,
     run_deterministic_anomaly_checks,
     run_ml_anomaly_checks,
 )
-from app.claim_engine.readiness import compute_claim_readiness
-from app.claim_engine.risks import evaluate_rejection_risks
+from app.claim_engine.reimbursement import (
+    ClaimFinancialInput,
+    PolicyRulesInput,
+    calculate_reimbursement,
+)
+from app.core.database import get_session_factory
 from app.core.logging import get_logger
-from app.llm.provider import get_llm_provider
 from app.models.chat import Notification
 from app.models.claim import (
     AnomalyFinding,
@@ -36,18 +42,15 @@ from app.models.claim import (
     ValidationResult,
 )
 from app.models.document import Document, ExtractedField
-from app.models.ops import AgentExecution, LLMUsage
+from app.models.ops import AgentExecution, BackgroundJob, LLMUsage
 from app.models.policy import InsurancePolicy, PolicyVersion
 from app.rag.retriever import retrieve_chunks
-from app.rules_engine.reimbursement import (
-    ClaimFinancialInput,
-    PolicyRulesInput,
-    calculate_reimbursement,
-)
+from app.services.llm import get_llm_provider
 
 logger = get_logger("claimai.workflow")
 
 PROMPT_VERSION = "claim_assessment_v1.0"
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="claimai-bg")
 
 
 class ClaimWorkflowState(TypedDict, total=False):
@@ -72,7 +75,7 @@ class ClaimWorkflowState(TypedDict, total=False):
 
 
 def run_claim_workflow(db: Session, claim_id: str, user_id: str) -> ClaimWorkflowState:
-    """Execute the stateful LangGraph claim assessment workflow and persist all results."""
+    """Execute the stateful LangGraph claim assessment workflow and persist results."""
     start_ts = time.perf_counter()
     trace_id = str(uuid.uuid4())
 
@@ -80,7 +83,6 @@ def run_claim_workflow(db: Session, claim_id: str, user_id: str) -> ClaimWorkflo
     if not claim:
         raise ValueError("Claim not found")
 
-    # Load attached documents & extracted fields
     claim_docs = db.query(ClaimDocument).filter(ClaimDocument.claim_id == claim.id).all()
     doc_ids = [cd.document_id for cd in claim_docs]
     docs = db.query(Document).filter(Document.id.in_(doc_ids)).all() if doc_ids else []
@@ -250,7 +252,6 @@ def run_claim_workflow(db: Session, claim_id: str, user_id: str) -> ClaimWorkflo
         clauses = state.get("retrieved_clauses", [])
         risks = state.get("risks", [])
 
-        # Build deterministic fallback summary first
         est = reimb.get("estimated_reimbursement_inr")
         est_str = f"INR {est}" if est is not None else "Indeterminate (missing policy terms)"
         fallback_summary = (
@@ -355,12 +356,11 @@ def run_claim_workflow(db: Session, claim_id: str, user_id: str) -> ClaimWorkflo
     graph.add_edge("verify", END)
 
     compiled = graph.compile()
-    final_state: ClaimWorkflowState = compiled.invoke(
-        {"claim_id": claim.id, "user_id": user_id, "trace_id": trace_id}
+    final_state = cast(
+        ClaimWorkflowState,
+        compiled.invoke({"claim_id": claim.id, "user_id": user_id, "trace_id": trace_id}),
     )
 
-    # Persist results to database
-    # Clear prior transient findings for re-runs
     db.query(ValidationResult).filter(ValidationResult.claim_id == claim.id).delete()
     db.query(RiskIndicator).filter(RiskIndicator.claim_id == claim.id).delete()
     db.query(AnomalyFinding).filter(AnomalyFinding.claim_id == claim.id).delete()
@@ -509,3 +509,104 @@ def run_claim_workflow(db: Session, claim_id: str, user_id: str) -> ClaimWorkflo
     )
     db.commit()
     return final_state
+
+
+def run_claim_assessment_job(job_id: str, claim_id: str, user_id: str) -> dict:
+    """Execute claim assessment workflow in background thread with DB job state tracking."""
+    SessionLocal = get_session_factory()
+    db = SessionLocal()
+    try:
+        job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
+        if job:
+            job.status = "running"
+            job.started_at = datetime.now(UTC)
+            job.progress_percent = 20
+            db.commit()
+
+        state = run_claim_workflow(db, claim_id=claim_id, user_id=user_id)
+
+        if job:
+            job.status = "completed"
+            job.progress_percent = 100
+            job.completed_at = datetime.now(UTC)
+            job.result_json = {"eligibility_status": state.get("eligibility_status")}
+            db.commit()
+        return {"status": "completed", "claim_id": claim_id}
+    except Exception as exc:
+        logger.exception("claim_assessment_job_failed", claim_id=claim_id)
+        db.rollback()
+        job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
+        if job:
+            job.status = "failed"
+            job.error_message = str(exc)
+            db.commit()
+        return {"status": "failed", "claim_id": claim_id, "error": str(exc)}
+    finally:
+        db.close()
+
+
+def enqueue_claim_assessment(job_id: str, claim_id: str, user_id: str) -> str:
+    """Submit a claim assessment job to the bounded in-process thread pool."""
+    task_ref = f"bg-{job_id}"
+    _executor.submit(run_claim_assessment_job, job_id, claim_id, user_id)
+    return task_ref
+
+
+def check_deadlines_and_notify() -> dict:
+    """Create in-app deadline reminders for claims due within 7 days (deduplicated per claim)."""
+    SessionLocal = get_session_factory()
+    db = SessionLocal()
+    created = 0
+    try:
+        soon = date.today() + timedelta(days=7)
+        claims = (
+            db.query(Claim)
+            .filter(
+                Claim.submission_deadline.isnot(None),
+                Claim.submission_deadline <= soon,
+                Claim.status != ClaimStatus.CLOSED.value,
+            )
+            .all()
+        )
+        for c in claims:
+            existing = (
+                db.query(Notification)
+                .filter(
+                    Notification.user_id == c.user_id,
+                    Notification.claim_id == c.id,
+                    Notification.notification_type == "deadline_reminder",
+                    Notification.is_read.is_(False),
+                )
+                .first()
+            )
+            if existing:
+                continue
+            db.add(
+                Notification(
+                    user_id=c.user_id,
+                    claim_id=c.id,
+                    notification_type="deadline_reminder",
+                    title=f"Submission deadline approaching: {c.claim_reference}",
+                    message=f"Claim {c.claim_reference} has a submission deadline on {c.submission_deadline}.",
+                )
+            )
+            created += 1
+        db.commit()
+        return {"notifications_created": created}
+    except Exception as exc:
+        logger.warning("deadline_check_failed", error=str(exc))
+        db.rollback()
+        return {"notifications_created": 0}
+    finally:
+        db.close()
+
+
+async def periodic_deadline_scheduler(stop_event: asyncio.Event, interval_seconds: int = 86400) -> None:
+    """Lightweight asyncio periodic deadline notifier."""
+    await asyncio.sleep(5)
+    while not stop_event.is_set():
+        await asyncio.to_thread(check_deadlines_and_notify)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+        except TimeoutError:
+            continue

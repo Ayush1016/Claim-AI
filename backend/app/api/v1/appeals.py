@@ -4,19 +4,18 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
 from app.api.deps import assert_owner_or_privileged, get_current_user
 from app.core.database import get_db
-from app.llm.provider import get_llm_provider
 from app.models.claim import Appeal, Claim
 from app.models.ops import LLMUsage
 from app.models.policy import InsurancePolicy
 from app.models.user import User
 from app.rag.retriever import retrieve_chunks
+from app.services.llm import get_llm_provider
 from app.services.reports import build_appeal_letter_pdf
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/appeals", tags=["Appeals"])
 

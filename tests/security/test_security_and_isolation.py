@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import pytest
+from app.core.redaction import detect_prompt_injection, redact_pii
+from app.core.storage import LocalStorageBackend
+from app.services.ocr_pipeline import validate_upload_bytes
 from fastapi.testclient import TestClient
-
-from app.security.redaction import detect_prompt_injection, redact_pii
-from app.storage.local import LocalStorageBackend
 
 
 @pytest.mark.security
@@ -31,8 +31,6 @@ def test_pii_redaction_and_prompt_injection_detection() -> None:
     assert safe is False
 
     # BUG-04 regression: upload validator strips directory components from original filename
-    from app.ingestion.validator import validate_upload_bytes
-
     validated = validate_upload_bytes("../../etc/evil_invoice.pdf", b"%PDF-1.4\nsynthetic")
     assert validated.filename == "evil_invoice.pdf"
 

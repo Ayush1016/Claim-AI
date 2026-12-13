@@ -1,16 +1,25 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
 from app.api.deps import assert_owner_or_privileged, get_current_user, record_audit_log
 from app.core.database import get_db
+from app.core.storage import get_storage
 from app.models.document import Document, DocumentPage, ExtractedField
 from app.models.user import User
 from app.rag.retriever import retrieval_cache
 from app.services.document_service import ingest_and_process_document, reprocess_existing_document
-from app.storage.local import get_storage
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 

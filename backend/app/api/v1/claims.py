@@ -4,16 +4,13 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
-
 from app.api.deps import (
     assert_owner_or_privileged,
     get_current_user,
     record_audit_log,
     require_roles,
 )
+from app.claim_engine.workflow import enqueue_claim_assessment, run_claim_workflow
 from app.core.database import get_db
 from app.core.security import UserRole
 from app.models.claim import (
@@ -34,8 +31,9 @@ from app.models.ops import BackgroundJob
 from app.models.policy import InsurancePolicy
 from app.models.user import User
 from app.services.reports import build_claim_assessment_pdf
-from app.workers.tasks import run_claim_assessment_task
-from app.workflows.claim_graph import run_claim_workflow
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/claims", tags=["Claims"])
 
@@ -420,12 +418,12 @@ def assess_claim_async_endpoint(
     db.commit()
     db.refresh(job)
 
-    async_res = run_claim_assessment_task.delay(job.id, claim.id, claim.user_id)
-    job.celery_task_id = async_res.id
+    task_ref = enqueue_claim_assessment(job.id, claim.id, claim.user_id)
+    job.celery_task_id = task_ref
     db.commit()
     return {
         "job_id": job.id,
-        "celery_task_id": async_res.id,
+        "task_id": task_ref,
         "claim_id": claim.id,
         "status": "queued",
     }

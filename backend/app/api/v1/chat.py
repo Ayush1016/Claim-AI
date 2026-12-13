@@ -3,22 +3,23 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
-
 from app.api.deps import assert_owner_or_privileged, get_current_user
 from app.core.database import get_db
-from app.llm.provider import get_llm_provider
+from app.core.logging import get_logger
+from app.core.redaction import detect_prompt_injection
 from app.models.chat import Citation, Conversation, Message
 from app.models.ops import LLMUsage
 from app.models.policy import InsurancePolicy
 from app.models.user import User
 from app.rag.retriever import RetrievalMode, retrieve_chunks
-from app.security.redaction import detect_prompt_injection
+from app.services.llm import get_llm_provider
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/chat", tags=["Conversational Assistant"])
+logger = get_logger("claimai.chat")
 
 
 class ConversationCreateRequest(BaseModel):
@@ -203,7 +204,12 @@ async def ask_assistant(
                     status="success",
                 )
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "chat_llm_fallback_used",
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
             answer_text = (
                 "Based on the retrieved policy excerpts:\n"
                 + "\n".join(f"- [Page {c.page_number}] {c.content[:600]}" for c in chunks[:3])

@@ -3,13 +3,15 @@ from __future__ import annotations
 import io
 
 import pytest
-from reportlab.pdfgen import canvas
-
-from app.extraction.extractor import classify_document, extract_structured_fields
-from app.ingestion.validator import validate_upload_bytes
-from app.ocr.processor import parse_document_bytes
 from app.rag.chunker import chunk_document_pages
 from app.rag.policy_parser import parse_policy_document
+from app.services.ocr_pipeline import (
+    classify_document,
+    extract_structured_fields,
+    parse_document_bytes,
+    validate_upload_bytes,
+)
+from reportlab.pdfgen import canvas
 
 
 def _make_pdf_bytes(lines: list[str]) -> bytes:

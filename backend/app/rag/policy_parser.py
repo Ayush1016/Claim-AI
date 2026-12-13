@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from app.ocr.processor import DocumentParseResult
+from app.services.ocr_pipeline import DocumentParseResult
 
 
 @dataclass

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
-
 from app.api.deps import assert_owner_or_privileged, get_current_user
 from app.core.database import get_db
 from app.models.chat import Notification
 from app.models.user import User
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
