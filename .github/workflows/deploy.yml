@@ -1,0 +1,175 @@
+name: ClaimAI CI/CD Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claimai-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Lint, Unit & Security Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+
+      - name: Run Ruff lint checks
+        run: |
+          cd backend
+          ruff check --config pyproject.toml app ../tests
+
+      - name: Run unit and security tests (mocked LLM)
+        env:
+          APP_ENV: test
+          ENABLE_MOCK_LLM: "true"
+          OPENROUTER_API_KEY: ""
+          JWT_SECRET: ci-test-only-jwt-secret-not-for-production-32chars
+          DATABASE_URL: sqlite:///./test_ci.db
+          STORAGE_PROVIDER: local
+          STORAGE_PATH: /tmp/claimai_test_docs
+        run: |
+          cd backend
+          python -m pytest -c pyproject.toml ../tests/unit ../tests/security -v
+
+  build-and-deploy:
+    name: Build, Push to ECR & Deploy via SSM
+    needs: test
+    if: github.repository == 'Ayush1016/Claim-AI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+
+    env:
+      AWS_REGION: ap-south-1
+      ECR_REGISTRY: 329892217319.dkr.ecr.ap-south-1.amazonaws.com
+      ECR_REPOSITORY: claimai
+      EC2_INSTANCE_ID: i-0f117b9ad6f83c15c
+      SSM_DOCUMENT: ClaimAI-Deploy
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::329892217319:role/ClaimAI-GitHub-Actions-Role
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Docker image to ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trigger ClaimAI-Deploy via SSM and poll for completion
+        run: |
+          set -euo pipefail
+
+          COMMAND_ID=$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "$SSM_DOCUMENT" \
+            --parameters "ImageTag=[\"$IMAGE_TAG\"]" \
+            --comment "Deploy ClaimAI $IMAGE_TAG" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $COMMAND_ID"
+
+          MAX_WAIT_SECONDS=720
+          POLL_INTERVAL_SECONDS=10
+          DEADLINE=$((SECONDS + MAX_WAIT_SECONDS))
+          LAST_STATUS="Unknown"
+
+          while [ "$SECONDS" -lt "$DEADLINE" ]; do
+            set +e
+            STATUS_OUT=$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query "Status" \
+              --output text 2>&1)
+            CMD_EXIT=$?
+            set -e
+
+            if [ "$CMD_EXIT" -ne 0 ]; then
+              if echo "$STATUS_OUT" | grep -q "InvocationDoesNotExist"; then
+                echo "SSM invocation not registered yet (InvocationDoesNotExist); waiting..."
+                sleep "$POLL_INTERVAL_SECONDS"
+                continue
+              fi
+              echo "Failed to query SSM command invocation: $STATUS_OUT"
+              exit 1
+            fi
+
+            LAST_STATUS="$STATUS_OUT"
+            echo "SSM Deployment Status: $LAST_STATUS (elapsed: ${SECONDS}s)"
+
+            case "$LAST_STATUS" in
+              Pending|InProgress|Delayed)
+                sleep "$POLL_INTERVAL_SECONDS"
+                ;;
+              Success)
+                aws ssm get-command-invocation \
+                  --region "$AWS_REGION" \
+                  --command-id "$COMMAND_ID" \
+                  --instance-id "$EC2_INSTANCE_ID" \
+                  --query "{Status:Status,ResponseCode:ResponseCode,StandardOutputContent:StandardOutputContent,StandardErrorContent:StandardErrorContent}" \
+                  --output json
+                exit 0
+                ;;
+              Cancelled|TimedOut|Failed|Cancelling|*)
+                aws ssm get-command-invocation \
+                  --region "$AWS_REGION" \
+                  --command-id "$COMMAND_ID" \
+                  --instance-id "$EC2_INSTANCE_ID" \
+                  --query "{Status:Status,ResponseCode:ResponseCode,StandardOutputContent:StandardOutputContent,StandardErrorContent:StandardErrorContent}" \
+                  --output json || true
+                echo "Deployment failed with terminal status: $LAST_STATUS"
+                exit 1
+                ;;
+            esac
+          done
+
+          echo "Deployment timed out after ${MAX_WAIT_SECONDS}s (last status: $LAST_STATUS)"
+          exit 1
