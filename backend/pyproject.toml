@@ -1,0 +1,39 @@
+[project]
+name = "claimai-backend"
+version = "0.1.0"
+description = "ClaimAI — AI-Powered Health Insurance Claim Intelligence and Reimbursement Platform"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+addopts = "-p no:locust -p no:langsmith"
+testpaths = ["../tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+markers = [
+    "unit: Fast unit tests without external services",
+    "integration: Integration tests requiring DB/Redis or test fixtures",
+    "security: Security, RBAC, and prompt injection tests",
+    "e2e: End-to-end Playwright browser tests",
+    "real_llm: Tests calling live OpenRouter API (budget-gated)",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["app", "../tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+disallow_untyped_defs = false
+check_untyped_defs = true
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+skips = ["B101"]

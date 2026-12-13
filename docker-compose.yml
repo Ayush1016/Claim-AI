@@ -1,0 +1,161 @@
+name: claimai
+
+x-backend-common: &backend-common
+  image: claimai-backend:local
+  env_file:
+    - .env
+  environment:
+    APP_ENV: development
+    DEBUG: "false"
+    HOST: 0.0.0.0
+    PORT: "8001"
+    DATABASE_URL: postgresql+psycopg://claimai:claimai_dev@postgres:5432/claimai
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    STORAGE_PROVIDER: local
+    STORAGE_PATH: /app/data/documents
+    HF_HOME: /models
+    TESSERACT_CMD: tesseract
+    TOKENIZERS_PARALLELISM: "false"
+  volumes:
+    - document_storage:/app/data/documents
+    - model_cache:/models
+  networks:
+    - claimai_network
+
+services:
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: claimai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: claimai
+      POSTGRES_PASSWORD: claimai_dev
+      POSTGRES_DB: claimai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - claimai_network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U claimai -d claimai" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: claimai-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    networks:
+      - claimai_network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *backend-common
+    container_name: claimai-migrate
+    restart: "no"
+    command: [ "alembic", "upgrade", "head" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    <<: *backend-common
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: claimai-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8001"
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/api/v1/health/ready" ]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  celery_worker:
+    <<: *backend-common
+    container_name: claimai-worker
+    restart: unless-stopped
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app:celery_app
+      - worker
+      - --loglevel=info
+      - --concurrency=1
+      - -Q
+      - default,documents,ai
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  celery_beat:
+    <<: *backend-common
+    container_name: claimai-beat
+    restart: unless-stopped
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app:celery_app
+      - beat
+      - --loglevel=info
+      - --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: claimai-frontend:local
+    container_name: claimai-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5173:80"
+    networks:
+      - claimai_network
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:
+  document_storage:
+  model_cache:
+
+networks:
+  claimai_network:
+    driver: bridge

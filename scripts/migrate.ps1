@@ -1,0 +1,11 @@
+$ErrorActionPreference = "Stop"
+$RootDir = Split-Path -Parent $PSScriptRoot
+$VenvPy = Join-Path $RootDir ".venv\Scripts\python.exe"
+if (-not (Test-Path $VenvPy)) { throw "Virtual environment not found. Run .\scripts\setup.ps1 first." }
+
+Push-Location (Join-Path $RootDir "backend")
+try {
+    & $VenvPy -m alembic upgrade head
+} finally {
+    Pop-Location
+}
