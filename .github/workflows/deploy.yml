@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -77,22 +77,52 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Diagnose OIDC token claims
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.request
+
+          url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+          req_token = os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+          sep = "&" if "?" in url else "?"
+          req = urllib.request.Request(
+              f"{url}{sep}audience=sts.amazonaws.com",
+              headers={"Authorization": f"bearer {req_token}"},
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              jwt_token = json.loads(resp.read().decode("utf-8"))["value"]
+
+          payload_b64 = jwt_token.split(".")[1]
+          payload_b64 += "=" * (-len(payload_b64) % 4)
+          claims = json.loads(base64.urlsafe_b64decode(payload_b64).decode("utf-8"))
+
+          safe_claims = {
+              k: claims.get(k)
+              for k in ("iss", "aud", "sub", "repository", "ref")
+          }
+          print(json.dumps(safe_claims, indent=2))
+          PY
 
       - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::329892217319:role/ClaimAI-GitHub-Actions-Role
           aws-region: ${{ env.AWS_REGION }}
+          retry-max-attempts: 2
 
       - name: Log in to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push Docker image to ECR
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: backend/Dockerfile
