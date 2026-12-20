@@ -108,6 +108,7 @@ jobs:
           print(json.dumps(safe_claims, indent=2))
           PY
 
+      # OIDC trust in AWS IAM matches repo:Ayush1016@97796452/Claim-AI@1495388355:ref:refs/heads/main
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:
