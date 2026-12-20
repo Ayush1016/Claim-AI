@@ -68,10 +68,10 @@ jobs:
       contents: read
 
     env:
-      AWS_REGION: ap-south-1
-      ECR_REGISTRY: 329892217319.dkr.ecr.ap-south-1.amazonaws.com
+      AWS_REGION: us-east-1
+      ECR_REGISTRY: 158031729762.dkr.ecr.us-east-1.amazonaws.com
       ECR_REPOSITORY: claimai
-      EC2_INSTANCE_ID: i-0f117b9ad6f83c15c
+      EC2_INSTANCE_ID: i-01248a28c27a78839
       SSM_DOCUMENT: ClaimAI-Deploy
       IMAGE_TAG: ${{ github.sha }}
 
@@ -111,7 +111,7 @@ jobs:
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::329892217319:role/ClaimAI-GitHub-Actions-Role
+          role-to-assume: arn:aws:iam::158031729762:role/ClaimAI-GitHub-Actions-Role
           aws-region: ${{ env.AWS_REGION }}
           retry-max-attempts: 2
 

@@ -1,4 +1,4 @@
-# ClaimAI — AI-Powered Health Insurance Claim Intelligence & Reimbursement Platform
+![alt text](image.png)# ClaimAI — AI-Powered Health Insurance Claim Intelligence & Reimbursement Platform
 
 > **Advisory Disclaimer**: ClaimAI provides evidence-backed health insurance claim assessments, deterministic INR reimbursement calculations, and document intelligence. It is **not** an insurer, Third-Party Administrator (TPA), medical professional, or final claim approval authority.
 
