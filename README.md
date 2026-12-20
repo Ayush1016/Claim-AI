@@ -1,37 +1,57 @@
-![alt text](image.png)# ClaimAI — AI-Powered Health Insurance Claim Intelligence & Reimbursement Platform
+# ClaimAI
 
-> **Advisory Disclaimer**: ClaimAI provides evidence-backed health insurance claim assessments, deterministic INR reimbursement calculations, and document intelligence. It is **not** an insurer, Third-Party Administrator (TPA), medical professional, or final claim approval authority.
+**AI-Powered Health Insurance Claim Intelligence and Reimbursement Platform**
+
+ClaimAI helps policyholders, reviewers, and administrators analyze health insurance policies, extract medical bills and diagnostic reports, calculate deterministic INR reimbursements, detect billing anomalies, and ask policy-grounded questions with page-level citations.
+
+![ClaimAI Application](image.png)
+
+> **Advisory Disclaimer**: ClaimAI provides evidence-backed advisory assessments and deterministic reimbursement estimates. It is **not** an insurer, Third-Party Administrator (TPA), medical professional, or final claim approval authority.
 
 ---
 
-## 1. Live AWS Demo
+## Live Deployment
 
-- **Deployed URL**: https://15.206.28.71
-- **Note**: The demo runs on an Amazon EC2 instance with a dynamic public IPv4 address. The public IP may change after an EC2 stop/start cycle, and the live URL will be offline whenever the instance is stopped to save compute costs.
+- **Web Application**: http://98.84.40.45
+- **HTTPS Endpoint**: https://98.84.40.45 *(uses a self-signed certificate for the bare EC2 IPv4 address; browsers will show a certificate warning until a custom domain is attached)*
+- **API Documentation (Swagger)**: http://98.84.40.45/docs
+- **Health / Readiness**: http://98.84.40.45/api/v1/health/ready
+- **GitHub Repository**: https://github.com/Ayush1016/Claim-AI
+
+*(The live demo runs on an Amazon EC2 instance in `us-east-1`. Its public IP may change after an instance stop/start cycle, and the URL will be offline when the instance is stopped.)*
 
 ---
 
-## 2. Architecture & Active Stack
+## Key Features
 
-- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts (built into static assets and served directly by FastAPI in Docker, or via Vite during local development).
-- **Backend & Async Processing**: FastAPI, SQLAlchemy 2.x, Alembic, Pydantic v2, `structlog`, Prometheus metrics (`/api/v1/metrics`), in-process background worker pool, and periodic deadline notifier.
-- **Database & Vector Search**: PostgreSQL 16 + `pgvector` (`vector(384)`).
-- **AI, RAG & Document Intelligence**:
-  - **OpenRouter LLM Integration**: Configurable primary and fallback models (`nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`) with automatic model cooldown/fallback, circuit breaker, daily request budget guard, and pre-LLM PII redaction (Aadhaar, PAN, phone, email, DOB).
-  - **Embeddings & Retrieval**: Lightweight 384-d ONNX Runtime embeddings (`all-MiniLM-L6-v2` via `onnxruntime` + `tokenizers`) supporting Dense, Hybrid (Reciprocal Rank Fusion), and Hybrid + Rerank retrieval.
-  - **Document & OCR Pipeline**: PyMuPDF, `pdfplumber`, OpenCV (`headless`), local ONNX **RapidOCR**, and Tesseract fallback.
-  - **Agentic & Deterministic Engines**: Stateful 7-node LangGraph claim workflow, pure-Python `Decimal` reimbursement calculator, and deterministic + `IsolationForest` billing anomaly detection.
+- **Policy Intelligence**: Parses multi-page health insurance PDFs to extract sum insured, room rent limits, co-payments, deductibles, waiting periods, exclusions, and pre/post-hospitalization windows.
+- **Document & OCR Pipeline**: Processes hospital bills, prescriptions, discharge summaries, lab reports, and scanned images using PyMuPDF, `pdfplumber`, OpenCV, local ONNX **RapidOCR**, and Tesseract fallback.
+- **Grounded Hybrid RAG Assistant**: Combines 384-d `pgvector` semantic search and PostgreSQL full-text search via Reciprocal Rank Fusion (RRF) with page-level citations and explicit uncertainty handling.
+- **Stateful Claim Assessment & Reimbursement Engine**: Orchestrates a 7-node LangGraph workflow alongside a pure-Python `Decimal` reimbursement calculator, claim readiness scoring, rejection risk indicators, and deterministic + `IsolationForest` billing anomaly detection.
+- **Role-Based Workflows**: Supports Policyholder, Claim Reviewer, and Administrator views, including appeal letter generation and PDF report export.
 
-### AWS Deployment Architecture
+---
+
+## Tech Stack
+
+- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, React Hook Form, Zod, Recharts
+- **Backend**: Python 3.11, FastAPI, SQLAlchemy 2.x, Alembic, Pydantic v2, `structlog`, Prometheus metrics
+- **Database & Vector Search**: PostgreSQL 16 + `pgvector` (`vector(384)`)
+- **AI & Document Intelligence**: OpenRouter API, LangGraph, LangChain Core, ONNX Runtime (`all-MiniLM-L6-v2`), RapidOCR, PyMuPDF, `pdfplumber`, scikit-learn
+- **Infrastructure & CI/CD**: Docker, Docker Compose, Caddy, Amazon ECR, Amazon EC2, Amazon S3, AWS Systems Manager (SSM), GitHub Actions (OIDC)
+
+---
+
+## Architecture Overview
 
 ```text
 User Browser
     │
-    ▼  HTTPS (TLS termination)
+    ▼  HTTP (:80) / HTTPS (:443)
 Caddy Reverse Proxy (EC2)
     │
-    ▼  HTTP (:8001)
-ClaimAI Backend Container (ECR → EC2)
+    ▼  127.0.0.1:8001
+ClaimAI Container (ECR → EC2)
   ├── FastAPI REST API + Static React SPA
   ├── ONNX Runtime (384-d Embeddings) + RapidOCR
   └── LangGraph Workflow + In-Process Worker
@@ -39,75 +59,62 @@ ClaimAI Backend Container (ECR → EC2)
     ├──────────────────────────┐
     ▼                          ▼
 PostgreSQL 16 + pgvector    OpenRouter API
-(Docker Volume on EC2)      (External Free-Tier LLM)
+(EBS Volume + S3 Backups)   (Free-Tier LLM)
 ```
 
-- **Container Registry**: Amazon ECR (`ap-south-1`) stores the single `1.37 GB` application Docker image (`claimai-backend`).
-- **Compute**: Amazon EC2 hosts the two-container stack (`claimai-backend` + `claimai-postgres`) via Docker Compose with persistent volumes for PostgreSQL data, uploaded documents, and cached models.
-- **HTTPS**: Caddy runs on the EC2 host as a reverse proxy in front of FastAPI (`8001`), providing HTTPS access at `https://15.206.28.71`.
-
 ---
 
-## 3. Quick Start (Local Docker Compose — Recommended)
+## Local Setup & Installation
 
-1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY` and `JWT_SECRET`.
-2. Build and start the two-container stack (`postgres` + `backend`):
-   ```powershell
-   docker compose up -d --build
-   ```
-3. Open:
-   - **Web App**: http://localhost:5173
-   - **OpenAPI Docs**: http://localhost:8001/docs
-   - **Readiness Probe**: http://localhost:8001/api/v1/health/ready
+### 1. Environment Variables
 
----
-
-## 4. Local Development & Testing
+Copy `.env.example` to `.env` and configure the required values:
 
 ```powershell
-# Install Python (.venv) and frontend dependencies
+copy .env.example .env
+```
+
+Key variables in `.env`:
+- `OPENROUTER_API_KEY` — OpenRouter API key for LLM inference (or set `ENABLE_MOCK_LLM=true` for offline testing)
+- `JWT_SECRET` — Cryptographically random secret for signing JWT tokens
+- `DATABASE_URL` — PostgreSQL connection string
+
+### 2. Run with Docker Compose (Recommended)
+
+```powershell
+docker compose up -d --build
+```
+
+Local URLs:
+- **Web App**: http://localhost:5173
+- **API Docs**: http://localhost:8001/docs
+- **Readiness Probe**: http://localhost:8001/api/v1/health/ready
+
+### 3. Local Development & Tests
+
+```powershell
+# Set up Python virtual environment (.venv) and frontend dependencies
 .\scripts\setup.ps1 -InstallDev
 
-# Seed staff accounts (admin@claimai.in / reviewer@claimai.in)
+# Seed demo reviewer/admin accounts
 .\.venv\Scripts\python.exe .\scripts\seed_staff_accounts.py
 
-# Run unit, integration, and security test suites
+# Run unit, integration, and security tests
 .\scripts\run_tests.ps1
-
-# Run full-site Playwright browser E2E suite against running stack
-.\.venv\Scripts\python.exe .\tests\e2e\test_playwright_full_site.py http://localhost:5173
 ```
 
 ---
 
-## 5. Verified Engineering Metrics
+## AWS Deployment Overview
 
-All metrics below were measured directly against the Dockerized ClaimAI stack using synthetic fixtures (`tests/fixtures/synthetic/`) and mocked LLM inference (`X-Benchmark-Mode: mode_a`) for Locust load tiers. Full reports are available in [FINAL_TEST_REPORT.md](reports/FINAL_TEST_REPORT.md) and [RESUME_METRICS_REPORT.md](RESUME_METRICS_REPORT.md).
+ClaimAI is deployed in **`us-east-1`** using a two-container Docker Compose stack (`claimai-backend` + `claimai-postgres`):
+- **CI/CD**: GitHub Actions (`.github/workflows/deploy.yml`) authenticates via AWS IAM OIDC, runs Ruff lint and Pytest checks, builds `backend/Dockerfile`, pushes tagged images to Amazon ECR, and triggers AWS Systems Manager (`ClaimAI-Deploy`) on EC2.
+- **Database & Backups**: PostgreSQL 16 with `pgvector` persists on an encrypted EBS `gp3` volume, with automated daily `pg_dump` backups encrypted (`SSE-AES256`) and uploaded to Amazon S3.
 
-### Docker & Runtime Optimization
-| Metric | Pre-Optimization | Current Stack | Improvement |
-|---|---:|---:|---:|
-| Running Containers | 7 (6 running) | **2 (2 running)** | **−5 services** |
-| Application Image Size | `3.62 GB` | **`1.37 GB`** | **−62.2% (−2.25 GB)** |
-| Post-Startup Stack RAM | `1,736.3 MiB` | **`435.2 MiB`** | **−74.9%** |
-| Peak Load-Test Stack RAM (20 Users) | `1,779.7 MiB` | **`677.0 MiB`** (`595.2` + `87.1`) | **−62.0%** |
-| ONNX vs. PyTorch Cosine Parity | Baseline | **`1.0000`** | **Exact 384-d parity** |
+---
 
-### Testing, OCR, RAG & Security
-| Suite | Scope | Measured Result |
-|---|---|---:|
-| **Pytest Regression** | `tests/unit` + `tests/security` + `tests/integration` | **21 / 21 passed** (`3.96 s`), **80%** coverage |
-| **Playwright E2E** | Full-site Chrome headless (`test_playwright_full_site.py`) | **18 / 18 sections passed** (`0` console/page/API errors) |
-| **OCR & Extraction** | 2 policies (39 terms) + 12 docs (74 fields) | **100.0%** doc classification (`12/12`), **100.0%** policy terms (`39/39`), **98.65%** exact fields (`73/74`) |
-| **Ingest Latency** | Native PDF vs. Scanned RapidOCR | Native PDF P50 **`89.8 ms`**, RapidOCR mean **`2,918.7 ms`** |
-| **32-Case RAG Eval** | `hybrid_rerank` (`pgvector` + ONNX 384-d) | **96.15%** Recall@1, **100.0%** Recall@3/5, **0.9808** MRR, **100.0%** page citations |
-| **RAG Retrieval Latency** | Uncached PostgreSQL `pgvector` queries | P50 **`6.37 ms`**, P95 **`11.36 ms`** |
-| **Security Audit** | SQLi, XSS+headers, 11 IDOR probes, traversal, JWT, CORS, 4 injections | **100.0% passed** (`11/11` IDOR `403`, `4/4` prompt injections `400`) |
+## Security Note
 
-### Locust Load Benchmarks (Synthetic Data, Mocked LLM, 20s Tiers)
-| Concurrent Users | Requests | Throughput | P50 Latency | P95 Latency | Error Rate | Peak Total RAM |
-|---:|---:|---:|---:|---:|---:|---:|
-| **1** | 168 | 8.83 RPS | 14.0 ms | 52.0 ms | **0.0%** | 629.3 MiB |
-| **5** | 854 | 43.35 RPS | 15.0 ms | 59.0 ms | **0.0%** | 640.6 MiB |
-| **10** | 1,594 | 81.10 RPS | 19.0 ms | 95.0 ms | **0.0%** | 661.9 MiB |
-| **20** | 1,721 | 87.37 RPS | 98.0 ms | 410.0 ms | **0.0%** | 677.0 MiB |
+- `.env` files, API keys, and JWT secrets are excluded from Git and never exposed in logs or client code.
+- Pre-LLM PII redaction masks personal identifiers (Aadhaar, PAN, phone, email, DOB) before external LLM calls.
+- PostgreSQL (`5432`) and FastAPI (`8001`) are isolated from the public internet; only Caddy (`80`/`443`) is exposed.
