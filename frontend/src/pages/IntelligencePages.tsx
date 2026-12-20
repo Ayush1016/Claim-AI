@@ -205,7 +205,9 @@ export function ChatPage() {
             <div
               key={c.id}
               className={`flex items-center justify-between rounded px-2 py-1.5 text-xs ${
-                activeId === c.id ? 'bg-brand-50 text-brand-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                activeId === c.id
+                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
               <button onClick={() => setActiveId(c.id)} className="flex-1 truncate text-left">

@@ -2,16 +2,19 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, CheckCircle, Download, FileText, Play, Plus, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Download, FileCheck2, FileText, IndianRupee, Play, Plus, Shield, Upload } from 'lucide-react';
 import { api, downloadAuthenticatedFile } from '@/services/api';
-import { Badge, Button, Card, EmptyState, ErrorBanner, LoadingState } from '@/components/ui';
+import { useTheme } from '@/hooks/useTheme';
+import { Badge, Button, Card, EmptyState, ErrorBanner, LoadingState, StatCard } from '@/components/ui';
 
 export function DashboardPage() {
+  const { isDark } = useTheme();
   const { data: summary, isLoading, error } = useQuery({
     queryKey: ['dashboard-summary'],
     queryFn: api.dashboardSummary,
   });
   const { data: claims } = useQuery({ queryKey: ['claims'], queryFn: () => api.listClaims() });
+  const { data: documents } = useQuery({ queryKey: ['documents'], queryFn: api.listDocuments });
 
   if (isLoading) return <LoadingState label="Loading dashboard metrics..." />;
   if (error) return <ErrorBanner message={(error as Error).message} />;
@@ -25,50 +28,83 @@ export function DashboardPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">ClaimAI Dashboard</h1>
-          <p className="text-sm text-slate-500">Live database-backed overview of your policies and claims.</p>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">ClaimAI Dashboard</h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+            Overview of your policies, medical documents, and reimbursement assessments.
+          </p>
         </div>
-        <Link to="/claims/new">
-          <Button>
-            <Plus className="h-4 w-4" /> New Claim
-          </Button>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/policies/upload">
+            <Button variant="secondary">
+              <Shield className="h-4 w-4" /> Upload Policy
+            </Button>
+          </Link>
+          <Link to="/claims/new">
+            <Button>
+              <Plus className="h-4 w-4" /> New Claim
+            </Button>
+          </Link>
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <div className="text-xs text-slate-500">Total Claims</div>
-          <div className="mt-1 text-2xl font-bold">{summary.total_claims}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-slate-500">Ready for Submission</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-600">{summary.claims_ready_for_submission}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-slate-500">Total Claimed (INR)</div>
-          <div className="mt-1 text-2xl font-bold">₹{summary.total_claimed_inr.toLocaleString('en-IN')}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-slate-500">Estimated Eligible (INR)</div>
-          <div className="mt-1 text-2xl font-bold text-brand-600">
-            ₹{summary.estimated_eligible_inr.toLocaleString('en-IN')}
-          </div>
-        </Card>
+        <StatCard
+          label="Total Claims"
+          value={summary.total_claims}
+          icon={<FileText className="h-5 w-5" />}
+        />
+        <StatCard
+          label="Ready for Submission"
+          value={summary.claims_ready_for_submission}
+          accent="emerald"
+          icon={<FileCheck2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />}
+        />
+        <StatCard
+          label="Total Claimed (INR)"
+          value={`₹${summary.total_claimed_inr.toLocaleString('en-IN')}`}
+          icon={<IndianRupee className="h-5 w-5" />}
+        />
+        <StatCard
+          label="Estimated Eligible (INR)"
+          value={`₹${summary.estimated_eligible_inr.toLocaleString('en-IN')}`}
+          accent="brand"
+          icon={<IndianRupee className="h-5 w-5 text-brand-600 dark:text-brand-400" />}
+        />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <h2 className="font-semibold text-slate-900 dark:text-white">Claim Status Distribution</h2>
           {chartData.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-500">No claims recorded yet.</p>
+            <div className="mt-4">
+              <EmptyState
+                title="No claims recorded yet"
+                description="Create a claim or upload a policy to see status metrics."
+              />
+            </div>
           ) : (
-            <div className="mt-4 h-56">
+            <div className="mt-4 h-60">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData}>
-                  <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#0284c7" radius={[4, 4, 0, 0]} />
+                  <XAxis
+                    dataKey="name"
+                    tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+                    axisLine={{ stroke: isDark ? '#334155' : '#cbd5e1' }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+                    axisLine={{ stroke: isDark ? '#334155' : '#cbd5e1' }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                      borderColor: isDark ? '#1e293b' : '#e2e8f0',
+                      color: isDark ? '#f8fafc' : '#0f172a',
+                      borderRadius: '0.5rem',
+                    }}
+                  />
+                  <Bar dataKey="count" fill="#0284c7" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -76,24 +112,39 @@ export function DashboardPage() {
         </Card>
 
         <Card>
-          <h2 className="font-semibold text-slate-900 dark:text-white">Recent Claims</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-slate-900 dark:text-white">Recent Claims</h2>
+            <Link to="/claims" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">
+              View all
+            </Link>
+          </div>
           {!claims?.length ? (
-            <p className="mt-4 text-sm text-slate-500">Create your first claim to begin.</p>
+            <div className="mt-4">
+              <EmptyState
+                title="No claims yet"
+                description="Start a new claim to run eligibility and reimbursement checks."
+                action={
+                  <Link to="/claims/new">
+                    <Button>Create Claim</Button>
+                  </Link>
+                }
+              />
+            </div>
           ) : (
             <div className="mt-3 space-y-2">
               {claims.slice(0, 5).map((c: any) => (
                 <Link
                   key={c.id}
                   to={`/claims/${c.id}/assessment`}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-sm hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50"
+                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-sm transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-800/70"
                 >
                   <div>
-                    <div className="font-medium">{c.claim_reference}</div>
-                    <div className="text-xs text-slate-500">{c.category}</div>
+                    <div className="font-medium text-slate-900 dark:text-slate-100">{c.claim_reference}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">{c.category}</div>
                   </div>
                   <div className="text-right">
                     <Badge tone="info">{c.status}</Badge>
-                    <div className="mt-1 text-xs font-semibold">
+                    <div className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
                       ₹{c.claimed_amount_inr.toLocaleString('en-IN')}
                     </div>
                   </div>
@@ -103,6 +154,38 @@ export function DashboardPage() {
           )}
         </Card>
       </div>
+
+      <Card>
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-slate-900 dark:text-white">Recent Documents</h2>
+          <Link to="/documents" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">
+            Manage documents
+          </Link>
+        </div>
+        {!documents?.length ? (
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+            No medical documents uploaded yet. Upload hospital bills or diagnostic reports in Documents.
+          </p>
+        ) : (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {documents.slice(0, 3).map((d: any) => (
+              <Link
+                key={d.id}
+                to={`/documents/${d.id}/review`}
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-sm transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/70"
+              >
+                <div className="min-w-0 pr-2">
+                  <div className="truncate font-medium text-slate-900 dark:text-slate-100">{d.original_filename}</div>
+                  <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{d.document_type}</div>
+                </div>
+                <Badge tone="neutral">
+                  {d.ocr_confidence !== null ? `${Math.round(d.ocr_confidence * 100)}%` : 'PDF'}
+                </Badge>
+              </Link>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

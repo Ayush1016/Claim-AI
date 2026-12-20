@@ -1,3 +1,25 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select,
+  textarea {
+    @apply bg-white text-slate-900 placeholder:text-slate-400 transition-colors duration-150 dark:bg-slate-800/90 dark:text-slate-100 dark:placeholder:text-slate-500;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+  select:focus,
+  textarea:focus {
+    @apply outline-none ring-2 ring-brand-500/40 border-brand-500 dark:border-brand-400;
+  }
+}
