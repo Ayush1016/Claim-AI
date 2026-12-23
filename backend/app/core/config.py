@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
     rate_limit_requests_per_minute: int = 120
+    auth_rate_limit_requests_per_minute: int = 20
 
     # Storage
     storage_provider: Literal["local", "s3"] = "local"
@@ -105,6 +106,19 @@ class Settings(BaseSettings):
             p = ROOT_DIR / p
         p.mkdir(parents=True, exist_ok=True)
         return str(p)
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> Settings:
+        if self.app_env == "production":
+            if (
+                not self.jwt_secret
+                or "dev-only-insecure-secret" in self.jwt_secret
+                or len(self.jwt_secret) < 32
+            ):
+                raise ValueError(
+                    "A strong non-default JWT_SECRET (>=32 characters) is required when APP_ENV=production."
+                )
+        return self
 
 
 @lru_cache

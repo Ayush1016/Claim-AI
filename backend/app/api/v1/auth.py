@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.api.deps import get_current_user, record_audit_log
+from app.api.deps import enforce_auth_rate_limit, get_client_ip, get_current_user, record_audit_log
 from app.api.schemas import (
     LoginRequest,
     RefreshRequest,
@@ -28,7 +28,12 @@ from sqlalchemy.orm import Session
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def register(
     payload: RegisterRequest,
     request: Request,
@@ -62,12 +67,16 @@ def register(
         action="user.register",
         resource_type="user",
         resource_id=user.id,
-        ip_address=request.client.host if request.client else None,
+        ip_address=get_client_ip(request),
     )
     return UserOut.model_validate(user)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def login(
     payload: LoginRequest,
     request: Request,

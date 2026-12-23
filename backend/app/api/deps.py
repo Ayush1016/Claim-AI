@@ -49,11 +49,21 @@ def _is_local_or_private(ip_str: str) -> bool:
         return ip_str in {"127.0.0.1", "::1", "testclient"}
 
 
+def get_client_ip(request: Request) -> str:
+    """Resolve client IP safely behind a trusted local reverse proxy."""
+    peer_ip = request.client.host if request.client else "unknown"
+    if _is_local_or_private(peer_ip):
+        xff = request.headers.get("X-Forwarded-For", "").strip()
+        if xff:
+            return xff.split(",")[0].strip()
+    return peer_ip
+
+
 def enforce_rate_limit(request: Request) -> None:
     settings = get_settings()
     if settings.app_env == "test":
         return
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     if (
         settings.app_env == "development"
         and _is_local_or_private(client_ip)
@@ -66,6 +76,25 @@ def enforce_rate_limit(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Please try again shortly.",
+        )
+
+
+def enforce_auth_rate_limit(request: Request) -> None:
+    """Stricter per-IP rate limit for authentication endpoints."""
+    settings = get_settings()
+    if settings.app_env == "test":
+        return
+    client_ip = get_client_ip(request)
+    if (
+        settings.app_env == "development"
+        and _is_local_or_private(client_ip)
+        and request.headers.get("X-Benchmark-Mode") == "mode_a"
+    ):
+        return
+    if not rate_limiter.check(f"auth:{client_ip}", settings.auth_rate_limit_requests_per_minute):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please try again shortly.",
         )
 
 

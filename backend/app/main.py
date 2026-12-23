@@ -80,6 +80,7 @@ async def lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    is_prod = settings.app_env == "production"
     app = FastAPI(
         title="ClaimAI API",
         version=settings.app_version,
@@ -87,9 +88,9 @@ def create_app() -> FastAPI:
             "ClaimAI — AI-Powered Health Insurance Claim Intelligence and Reimbursement Platform. "
             "Provides evidence-backed advisory assessments and is not an insurer, TPA, or medical authority."
         ),
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        openapi_url=None if is_prod else f"{settings.api_v1_prefix}/openapi.json",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
         lifespan=lifespan,
     )
 
@@ -97,8 +98,8 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Correlation-ID", "Idempotency-Key"],
     )
 
     @app.middleware("http")
@@ -175,7 +176,7 @@ def create_app() -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str):
-            if full_path.startswith("api/"):
+            if full_path.startswith("api/") or (is_prod and full_path.rstrip("/") in {"docs", "redoc"}):
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
             if full_path:
                 candidate = (static_dir / full_path).resolve()
